@@ -143,6 +143,20 @@ module.exports = function personal(dir, catalog) {
         s.rev++;
         break;
       }
+      case "appearance": {
+        const choices = {
+          accent: ["teal", "sky", "violet", "amber", "rose"],
+          avatar: ["letter", "star", "moon", "film", "music"],
+        };
+        if (
+          !Object.hasOwn(choices, p.key) ||
+          typeof p.key !== "string" ||
+          !choices[p.key].includes(p.value)
+        )
+          throw Error("Hibás megjelenési beállítás.");
+        s[p.key] = p.value;
+        break;
+      }
       case "settings":
         if (
           !["available", "enabled"].includes(p.key) ||
@@ -271,6 +285,8 @@ module.exports = function personal(dir, catalog) {
       owner,
       today,
       cards: s.cards,
+      accent: s.accent || "teal",
+      avatar: s.avatar || "letter",
       enabled: s.enabled,
       available: s.available,
       migrated: s.migrated,

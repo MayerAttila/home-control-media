@@ -103,3 +103,18 @@ test("A missing TMDB entry does not hide other premieres", async (t) => {
     ["movie:2"],
   );
 });
+
+test("Appearance is validated, persistent and scoped to the current profile", (t) => {
+  const open = fixture(t);
+  const apply = (owner, p) => open()(owner, { owner, ...p }, async () => []);
+  const choice = { op: "appearance", key: "accent", value: "sky" };
+  apply("a", choice);
+  apply("a", { ...choice, key: "avatar", value: "star" });
+  const state = apply("a", { op: "get" });
+  assert.equal(state.accent, "sky");
+  assert.equal(state.avatar, "star");
+  assert.equal(apply("b", { op: "get" }).accent, "teal");
+  assert.throws(() => apply("a", { ...choice, value: "bad" }));
+  assert.throws(() => apply("a", { ...choice, key: "enabled" }));
+  assert.throws(() => apply("a", { ...choice, owner: "b" }));
+});
