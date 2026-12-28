@@ -31,7 +31,7 @@ module.exports = function uploads(env = process.env) {
       throw Error("A szerveren nincs beállított importmappa.");
     return result;
   }
-  async function plans(rows) {
+  function sourcesFor(rows) {
     if (!Array.isArray(rows) || !rows.length || rows.length > 1000)
       throw Error("Hibás fájllista.");
     const sources = new Map();
@@ -45,14 +45,29 @@ module.exports = function uploads(env = process.env) {
         typeof r.key !== "string"
       )
         throw Error("Hibás fájladat.");
+      if (
+        sources.has(r.key) ||
+        !files.extensions.includes(path.extname(r.file).slice(1).toLowerCase())
+      )
+        throw Error("Ismétlődő vagy nem támogatott médiafájl.");
       sources.set(r.key, { file: r.file, key: r.key, bytes: r.bytes });
     }
-    return batch.prepare(rows, sources, await folders(), true);
+    return sources;
+  }
+  async function plans(rows) {
+    return batch.prepare(rows, sourcesFor(rows), await folders(), true);
   }
   return async function upload(owner, p, authorize, refresh) {
     if (p.owner !== owner) throw Error("A profil megváltozott.");
-    if (["storage", "preview", "begin"].includes(p.op)) {
+    if (["storage", "preview", "begin", "suggest"].includes(p.op)) {
       await authorize();
+      if (p.op === "suggest")
+        return {
+          choices: [...sourcesFor(p.rows).values()].map((row) => ({
+            ...row,
+            ...files.suggest(row.file),
+          })),
+        };
       if (p.op === "storage") return files.storage(await folders());
       if (p.op === "preview")
         return { paths: (await plans(p.rows)).map((x) => x.dest) };

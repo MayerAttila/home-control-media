@@ -25,6 +25,14 @@ test("Account binding, checksum failure, abort, collision and destination checks
     /Denied/,
   );
   await assert.rejects(call("preview", { rows: [{ ...row, title: "../x" }] }));
+  const { choices } = await call("suggest", {
+    rows: [{ ...row, file: "Example.S02E03.mkv" }],
+  });
+  assert.equal(choices[0].season, 2);
+  assert.equal(choices[0].episode, 3);
+  await assert.rejects(
+    call("suggest", { rows: [{ ...row, file: "../bad.mkv" }] }),
+  );
   const {
     paths: [dest],
   } = await call("preview", { rows: [row] });
