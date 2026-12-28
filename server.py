@@ -1,5 +1,7 @@
 import hmac
 import json
+import re
+import sys
 import os
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -8,6 +10,13 @@ from jobs import Jobs
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        if isinstance(code, int) and (code >= 400 or os.getenv("HC_LOG_REQUESTS") == "1"):
+            value = getattr(self, "headers", {}).get("X-Request-ID", "")
+            print(json.dumps(dict(service="media", status=code,
+                                  request_id=value if re.fullmatch("[a-f0-9]{24}", value) else None)),
+                  file=sys.stderr, flush=True)
+
     def setup(self):
         super().setup()
         self.connection.settimeout(8)
