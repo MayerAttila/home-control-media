@@ -53,7 +53,10 @@ function serve(key, resolve) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const { action, input } = JSON.parse(Buffer.concat(chunks).toString());
-      if (action !== "personal" && Number(req.headers["content-length"]) > 4096)
+      if (
+        !["personal", "libraryUpload"].includes(action) &&
+        Number(req.headers["content-length"]) > 4096
+      )
         return fail(413);
       const result = await (await resolve(client)).request(action, input);
       res.setHeader("content-type", "application/json");
@@ -114,6 +117,7 @@ if (process.parentPort) {
   });
 } else if (require.main === module) {
   const dir = path.resolve("profiles");
+  const uploads = require("./uploads.cjs")();
   const sessions = new Map();
   const publicUrl =
     process.env.HC_JELLYFIN_PUBLIC_URL || "http://127.0.0.1:8096";
@@ -147,6 +151,7 @@ if (process.parentPort) {
     return create({
       initial,
       publicUrl,
+      uploads,
       personal,
       async save(data) {
         await fs.writeFile(file + ".tmp", JSON.stringify(data), {

@@ -6,6 +6,7 @@ function create({
   publicUrl,
   initial,
   save,
+  uploads,
   personal,
   fetcher = fetch,
 }) {
@@ -426,6 +427,19 @@ function create({
     }
     async function request(action, p) {
       if (action === "webosOnline") return { online: await webosOnline(p.ip) };
+      if (action === "libraryUpload" && uploads)
+        return uploads(
+          session.id,
+          p,
+          async () => {
+            const user = await (await api("/Users/Me")).json();
+            if (!user.Policy?.IsAdministrator)
+              throw Error(
+                "Az importáláshoz Jellyfin-adminisztrátor szükséges.",
+              );
+          },
+          () => api("/Library/Refresh", {}, "POST"),
+        );
       if (action === "refresh") {
         await api("/Library/Refresh", {}, "POST");
         return { ok: true };
