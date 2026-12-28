@@ -19,3 +19,7 @@ A systemd egység és a [Jetson telepítési útmutató](https://github.com/Maye
 ## Kézi feltöltés
 
 A GET /media/transfers a qBittorrent feladatait listázza. A POST /media/uploads/movies és /media/uploads/series legfeljebb 10 MiB nyers torrentadatot fogad application/octet-stream típussal. A szerver ellenőrzi a lemezt, a szabad helyet és a célmappát, majd a kliens listájában azonosítja a feladatot. A POST /media/transfers/control az id és action (stop vagy start) mezőket várja. Kézi feltöltéshez nincs TMDB-azonosító, ezért külön kiadásfeladat és automatikus Jellyfin-egyeztetés nem jön létre.
+
+## Katalógus
+
+A [TMDB és Seerr integráció](catalog/README.md) külön Node.js folyamatban fut. A Python letöltésvezérlő Node.js nélkül is telepíthető.
