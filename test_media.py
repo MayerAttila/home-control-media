@@ -41,7 +41,7 @@ class Fake:
         if route == "torrents/add":
             self.adds += 1
             assert raw == TORRENT and fields["savepath"] == "/data/movies"
-            self.rows = [dict(hash=HASH, save_path=fields["savepath"], state="downloading", progress=0)]
+            self.rows = [dict(hash=HASH, name="Example", size=17, dlspeed=0, upspeed=0, save_path=fields["savepath"], state="downloading", progress=0)]
             if self.fail:
                 raise Failure("timeout")
         elif route in ("torrents/start", "torrents/stop"):
@@ -135,6 +135,22 @@ class Tests(unittest.TestCase):
         self.jobs.db.execute("UPDATE jobs SET requested=0")
         self.assertTrue(self.jobs.add(self.body)["accepted"])
         self.assertEqual(self.fake.adds,1)
+
+    def test_manual(self):
+        for _ in range(2):
+            self.assertEqual(self.jobs.upload("movies", TORRENT)["id"], HASH)
+        self.assertEqual(self.fake.adds, 1)
+        self.assertEqual(self.jobs.listing()["jobs"], [])
+        self.jobs.transfer_control(dict(action="stop", id=HASH))
+        self.assertEqual(self.fake.rows[0]["state"], "torrents/stop")
+        with self.assertRaises(ValueError):
+            self.jobs.transfer_control(dict(action="delete", id=HASH))
+        with self.assertRaises(Failure):
+            self.jobs.upload("series", TORRENT)
+
+    def test_v2_metadata(self):
+        info = b"d9:file treed1:xd0:d6:lengthi12eeee12:meta versioni2ee"
+        self.assertEqual(torrent_info(b"d4:info"+info+b"e"), (hashlib.sha256(info).hexdigest(), 12))
 
     def test_proxy_only(self):
         s=object.__new__(Services)

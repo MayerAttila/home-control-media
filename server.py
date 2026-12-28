@@ -31,10 +31,20 @@ class Handler(BaseHTTPRequestHandler):
         jobs = self.server.jobs
         try:
             if self.command == "GET":
+                if self.path == "/media/transfers":
+                    return self.reply(200, jobs.transfers())
                 if self.path == "/media/targets":
                     return self.reply(200, {"targets":jobs.targets()})
                 if self.path == "/media/downloads":
                     return self.reply(200, jobs.listing())
+            elif self.headers.get_content_type() == "application/octet-stream":
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 10485760 or self.path not in ("/media/uploads/movies", "/media/uploads/series"):
+                    raise ValueError()
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError()
+                return self.reply(200, jobs.upload(self.path.split("/")[-1], raw))
             elif self.headers.get_content_type() == "application/json":
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 4096:
@@ -46,6 +56,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, jobs.search(body))
                 if self.path == "/media/downloads":
                     return self.reply(200, jobs.add(body))
+                if self.path == "/media/transfers/control":
+                    return self.reply(200, jobs.transfer_control(body))
                 if self.path == "/media/control":
                     return self.reply(200, jobs.control(body))
             self.reply(404, {"error":"Ismeretlen művelet."})

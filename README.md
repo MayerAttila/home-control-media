@@ -15,3 +15,7 @@ A `python3 -B check_ncore.py` külön keresési próba. Ehhez helyi Prowlarr és
 A repó gyökerében futtasd a `python3 -B -m unittest` parancsot. A tesztekhez nem kell Jetson vagy élő fiók.
 
 A systemd egység és a [Jetson telepítési útmutató](https://github.com/MayerAttila/home-control/tree/main/infrastructure/jetson-media) a parent repóban található.
+
+## Kézi feltöltés
+
+A GET /media/transfers a qBittorrent feladatait listázza. A POST /media/uploads/movies és /media/uploads/series legfeljebb 10 MiB nyers torrentadatot fogad application/octet-stream típussal. A szerver ellenőrzi a lemezt, a szabad helyet és a célmappát, majd a kliens listájában azonosítja a feladatot. A POST /media/transfers/control az id és action (stop vagy start) mezőket várja. Kézi feltöltéshez nincs TMDB-azonosító, ezért külön kiadásfeladat és automatikus Jellyfin-egyeztetés nem jön létre.

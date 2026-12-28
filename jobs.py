@@ -109,6 +109,16 @@ class Jobs:
         old = self.db.execute("SELECT * FROM jobs WHERE hash=?", (digest,)).fetchone()
         if old and not self.retryable(old):
             return self.confirm(digest)
+        current = self.prepare_transfer(digest, path, actual)
+        with self.db:
+            if old:
+                self.db.execute("DELETE FROM jobs WHERE hash=? AND stage='pending'", (digest,))
+            self.db.execute("INSERT INTO jobs(hash,release,spec,name,target,stage,requested) VALUES(?,?,?,?,?,?,?)",
+                            (digest, key, json.dumps(spec), name, target, "pending", int(time.time())))
+        self.submit(current, digest, path, raw)
+        return self.confirm(digest)
+
+    def prepare_transfer(self, digest, path, actual):
         current = self.find(digest)
         if current and current.get("save_path","").rstrip("/") != path:
             raise Failure("Ez a torrent már másik célmappában van.")
@@ -116,18 +126,44 @@ class Jobs:
         if not prefs.get("temp_path_enabled") or prefs.get("temp_path","").rstrip("/") != "/data/incomplete":
             raise Failure("Állítsd be a qBittorrent félkész mappáját.")
         self.check(actual)
-        with self.db:
-            if old:
-                self.db.execute("DELETE FROM jobs WHERE hash=? AND stage='pending'", (digest,))
-            self.db.execute("INSERT INTO jobs(hash,release,spec,name,target,stage,requested) VALUES(?,?,?,?,?,?,?)",
-                            (digest, key, json.dumps(spec), name, target, "pending", int(time.time())))
+        return current
+
+    def submit(self, current, digest, path, raw):
         if not current:
             try:
                 self.s.q("torrents/add", dict(savepath=path, autoTMM="false"), raw)
             except Failure:
                 if not self.find(digest):
                     raise
-        return self.confirm(digest)
+
+    def upload(self, target, raw):
+        if target not in ("movies", "series"):
+            raise ValueError()
+        digest, actual = torrent_info(raw)
+        self.check(actual)
+        path = "/data/" + target
+        current = self.prepare_transfer(digest, path, actual)
+        self.submit(current, digest, path, raw)
+        record = self.find(digest)
+        if not record or record.get("save_path", "").rstrip("/") != path:
+            raise Failure("Az átvétel még nem igazolt. Ellenőrizd a letöltéseket.")
+        return {"accepted": True, "id": digest}
+
+    def transfers(self):
+        fields = ("hash", "name", "state", "progress", "size", "dlspeed", "upspeed", "save_path")
+        return {"items": [{key: row[key] for key in fields} for row in self.s.q("torrents/info")]}
+
+    def transfer_control(self, body):
+        action, digest = body["action"], body["id"]
+        if action not in ("start", "stop") or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", digest):
+            raise ValueError()
+        if not self.find(digest):
+            raise Failure("Ismeretlen letöltés.")
+        if action == "start":
+            self.check(0)
+        self.s.q("torrents/" + action, {"hashes": digest})
+        return {"ok": True}
+
 
     def find(self, digest):
         return next((r for r in self.s.q("torrents/info?hashes="+digest) if r["hash"].lower()==digest), None)

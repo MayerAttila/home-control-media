@@ -82,7 +82,23 @@ def torrent_info(data):
 
     try:
         meta = read()[b'info']
-        if not info or pos != len(data) or not meta[b'pieces']:
+        if not info or pos != len(data):
+            raise ValueError()
+        if meta.get(b'meta version') == 2 and b'pieces' not in meta:
+            def tree_size(tree):
+                if not isinstance(tree, dict) or not tree:
+                    raise ValueError()
+                if b'' in tree:
+                    length = tree[b''][b'length']
+                    if len(tree) != 1 or type(length) is not int or length < 0:
+                        raise ValueError()
+                    return length
+                return sum(tree_size(child) for child in tree.values())
+            size = tree_size(meta[b'file tree'])
+            if not size:
+                raise ValueError()
+            return hashlib.sha256(info).hexdigest(), size
+        if not meta[b'pieces']:
             raise ValueError()
         files = meta.get(b'files', [meta])
         sizes = [f[b'length'] for f in files]
@@ -90,7 +106,7 @@ def torrent_info(data):
             raise ValueError()
         return hashlib.sha1(info).hexdigest(), sum(sizes)
     except (KeyError, ValueError, TypeError, IndexError, AttributeError):
-        raise Failure("Érvénytelen vagy nem támogatott torrent. V1 vagy hibrid szükséges.") from None
+        raise Failure("Érvénytelen vagy nem támogatott torrent.") from None
 
 
 def query(spec):
