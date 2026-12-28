@@ -49,10 +49,12 @@ function serve(key, resolve) {
       }
       if (req.method !== "POST" || req.url !== "/media/jellyfin")
         return fail(404);
-      if (!(Number(req.headers["content-length"]) <= 4096)) return fail(413);
+      if (!(Number(req.headers["content-length"]) <= 1048576)) return fail(413);
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const { action, input } = JSON.parse(Buffer.concat(chunks).toString());
+      if (action !== "personal" && Number(req.headers["content-length"]) > 4096)
+        return fail(413);
       const result = await (await resolve(client)).request(action, input);
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(result));
@@ -85,7 +87,26 @@ if (process.parentPort) {
         port.on("message", done);
         port.postMessage({ id, value });
       });
-    const instance = create({ initial, save });
+    const catalog = (query) =>
+      new Promise((resolve) => {
+        const lookup = ++counter;
+        function done({ data }) {
+          if (data.lookup === lookup) finish(data.result);
+        }
+        function finish(value) {
+          clearTimeout(timer);
+          port.off("message", done);
+          resolve(value);
+        }
+        const timer = setTimeout(() => finish({ offline: true }), 30000);
+        port.on("message", done);
+        port.postMessage({ lookup, query });
+      });
+    const instance = create({
+      initial,
+      save,
+      personal: require("./personal.cjs")(data.dir, catalog),
+    });
     const server = serve(key, () => instance);
     server.listen(0, "127.0.0.1", () =>
       port.postMessage({ port: server.address().port }),
@@ -98,12 +119,25 @@ if (process.parentPort) {
     process.env.HC_JELLYFIN_PUBLIC_URL || "http://127.0.0.1:8096";
   if (!/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(publicUrl))
     throw Error("Hibás Jellyfin-cím.");
+  const personal = require("./personal.cjs")(
+    path.resolve("personal"),
+    async (query) => {
+      const response = await fetch("http://127.0.0.1:8789/media/catalog", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + process.env.HC_MEDIA_TOKEN,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(query),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!response.ok) throw Error("Catalog offline");
+      return response.json();
+    },
+  );
   async function load(id) {
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    const file = path.join(
-      dir,
-      createHash("sha256").update(id).digest("hex") + ".json",
-    );
+    const file = path.join(dir, id + ".json");
     let initial;
     try {
       initial = JSON.parse(await fs.readFile(file, "utf8"));
@@ -113,6 +147,7 @@ if (process.parentPort) {
     return create({
       initial,
       publicUrl,
+      personal,
       async save(data) {
         await fs.writeFile(file + ".tmp", JSON.stringify(data), {
           mode: 0o600,
@@ -121,7 +156,7 @@ if (process.parentPort) {
       },
     });
   }
-  serve(process.env.HC_MEDIA_TOKEN, (id) => {
+  function session(id) {
     if (!sessions.has(id)) {
       if (sessions.size >= 128) throw Error("Too many clients");
       sessions.set(
@@ -133,5 +168,23 @@ if (process.parentPort) {
       );
     }
     return sessions.get(id);
-  }).listen(8790, "127.0.0.1");
+  }
+  serve(process.env.HC_MEDIA_TOKEN, (id) =>
+    session(createHash("sha256").update(id).digest("hex")),
+  ).listen(8790, "127.0.0.1");
+  function tick() {
+    for (const task of sessions.values())
+      task
+        .then((x) => x.tick())
+        .catch(() => console.warn("Profile scan failed"));
+  }
+  fs.readdir(dir)
+    .then((files) => {
+      for (const file of files)
+        if (/^[a-f0-9]{64}[.]json$/.test(file))
+          session(file.slice(0, 64)).catch(() => {});
+      tick();
+    })
+    .catch(() => {});
+  setInterval(tick, 60000).unref();
 }

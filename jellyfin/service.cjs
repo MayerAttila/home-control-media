@@ -6,6 +6,7 @@ function create({
   publicUrl,
   initial,
   save,
+  personal,
   fetcher = fetch,
 }) {
   let profiles = initial?.profiles || (initial?.token ? [initial] : []);
@@ -139,7 +140,10 @@ function create({
           return { offline: true };
         throw Error("A médiatárhoz jelentkezz be.");
       }
-      const result = await context(selected).request(action, p);
+      const result =
+        action === "personal"
+          ? personal(selected.id, p, inventory(selected))
+          : await context(selected).request(action, p);
       if (active !== selected.id) return { error: "A profil megváltozott." };
       return result;
     } catch (e) {
@@ -151,8 +155,23 @@ function create({
       };
     }
   }
+  function inventory(profile) {
+    return async () => {
+      const result = await context(profile).request("discoverIds", {});
+      if (!result.ids) throw Error("Jellyfin offline");
+      return result.ids;
+    };
+  }
   return {
     request,
+    tick() {
+      for (const profile of profiles)
+        personal(
+          profile.id,
+          { owner: profile.id, op: "get", background: true },
+          inventory(profile),
+        );
+    },
     stream: (req) => context(profiles.find((x) => x.id === active)).stream(req),
   };
   function context(session) {
