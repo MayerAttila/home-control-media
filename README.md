@@ -23,3 +23,7 @@ A GET /media/transfers a qBittorrent feladatait listázza. A POST /media/uploads
 ## Katalógus
 
 A [TMDB és Seerr integráció](catalog/README.md) külön Node.js folyamatban fut. A Python letöltésvezérlő Node.js nélkül is telepíthető.
+
+## Jellyfin
+
+A [Jellyfin profilokat, médiatárat és videókat](jellyfin/README.md) külön Node.js folyamat kezeli. A Python letöltésvezérlő továbbra is saját szerveroldali API-kulccsal kezdeményezi a beolvasást.
