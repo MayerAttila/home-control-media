@@ -106,6 +106,8 @@ if (process.parentPort) {
         port.postMessage({ lookup, query });
       });
     const instance = create({
+      base: data.serverUrl,
+      publicUrl: data.serverUrl,
       initial,
       save,
       personal: require("./personal.cjs")(data.dir, catalog),

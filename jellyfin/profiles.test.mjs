@@ -76,3 +76,27 @@ test("Expired token drops only the affected session", async () => {
     { id: "u2", name: "Második" },
   ]);
 });
+
+test("Desktop and webOS use the configured server instead of the laptop", async () => {
+  const base = "http://10.1.2.3:8096";
+  const jf = create({
+    base,
+    publicUrl: base,
+    fetcher: async (url) => {
+      assert.equal(new URL(url).origin, base);
+      return Response.json({
+        ProductName: "Jellyfin Server",
+        Secret: "test",
+        Code: "ok",
+      });
+    },
+  });
+  for (const input of [{}, { ip: "10.1.2.9" }]) {
+    assert.deepEqual(await jf.request("serverStatus", input), {
+      online: true,
+      url: base,
+      host: "10.1.2.3",
+    });
+  }
+  assert.deepEqual(await jf.request("login"), { code: "ok" });
+});
