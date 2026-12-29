@@ -118,3 +118,38 @@ test("Appearance is validated, persistent and scoped to the current profile", (t
   assert.throws(() => apply("a", { ...choice, key: "enabled" }));
   assert.throws(() => apply("a", { ...choice, owner: "b" }));
 });
+
+test("Inbox remembers transitions across restarts without duplicating alerts", (t) => {
+  const open = fixture(t);
+  const call = (p, owner = "a") =>
+    open()(owner, { owner, ...p }, async () => []);
+  const report = (active) =>
+    call({
+      op: "observe",
+      changes: [
+        { kind: "downloads", id: "a".repeat(40), active, title: "Film" },
+        { kind: "service", id: "Jellyfin", active },
+        { kind: "storage", id: "Jetson", active },
+      ],
+    });
+  assert.equal(report(true).inbox.length, 1);
+  report(false);
+  const result = report(true);
+  assert.equal(result.inbox.length, 4);
+  assert.equal(report(true).inbox.length, 4);
+  assert.deepEqual(result.alerts, []);
+  assert.equal(call({ op: "get" }, "b").inbox.length, 0);
+  const keys = result.inbox.map((a) => a.key);
+  assert.ok(call({ op: "read", keys }).inbox.every((a) => a.read));
+  call({ op: "read", keys: [keys[0]], read: false });
+  assert.equal(call({ op: "clearRead" }).inbox.length, 1);
+  call({ op: "settings", key: "system", value: false });
+  report(false);
+  assert.equal(report(true).inbox.length, 2);
+  assert.throws(() =>
+    call({
+      op: "observe",
+      changes: [{ kind: "service", id: "unknown", active: true }],
+    }),
+  );
+});

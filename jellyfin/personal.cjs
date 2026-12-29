@@ -159,16 +159,78 @@ module.exports = function personal(dir, catalog) {
       }
       case "settings":
         if (
-          !["available", "enabled"].includes(p.key) ||
+          !["available", "enabled", "downloads", "system"].includes(p.key) ||
           typeof p.value !== "boolean"
         )
           throw Error("Hibás beállítás.");
         s[p.key] = p.value;
         s.configured = true;
-        if (!p.value) s.alerts = s.alerts.filter((a) => a.kind !== p.key);
+        if (!p.value)
+          for (const a of s.alerts) {
+            if (
+              a.kind === p.key ||
+              (p.key === "system" && ["storage", "service"].includes(a.kind))
+            )
+              a.read = true;
+          }
         break;
       case "read":
-        s.alerts = s.alerts.filter((a) => !p.keys.includes(a.key));
+        if (!Array.isArray(p.keys) || p.keys.length > 100)
+          throw Error("Hibás értesítéslista.");
+        for (const a of s.alerts)
+          if (p.keys.includes(a.key)) a.read = p.read !== false;
+        break;
+      case "observe": {
+        const previous = s.observed || {};
+        const next = { ...previous };
+        if (!Array.isArray(p.changes) || p.changes.length > 200)
+          throw Error("Hibás állapotlista.");
+        for (const c of p.changes) {
+          const { kind, id, active } = c;
+          if (
+            typeof active !== "boolean" ||
+            typeof id !== "string" ||
+            !(
+              (kind === "downloads" &&
+                /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(id) &&
+                typeof c.title === "string" &&
+                c.title.length <= 200) ||
+              (kind === "service" &&
+                ["Jellyfin", "qBittorrent", "Seerr", "Monitor"].includes(id)) ||
+              (kind === "storage" && ["Jetson", "Médiatár"].includes(id))
+            )
+          )
+            throw Error("Hibás értesítési adat.");
+          const key = kind + ":" + id;
+          if (
+            active &&
+            previous[key] !== true &&
+            (kind === "storage" || previous[key] === false) &&
+            s[kind === "downloads" ? "downloads" : "system"] !== false
+          ) {
+            s.alerts.unshift({
+              key: randomUUID(),
+              kind,
+              title: kind === "downloads" ? c.title : id,
+              day: today,
+              at: Date.now(),
+              delivered: true,
+            });
+            s.alerts = s.alerts.slice(0, 100);
+          }
+          delete next[key];
+          next[key] = active;
+        }
+        const entries = Object.entries(next);
+        s.observed = Object.fromEntries([
+          ...entries.filter(([k]) => !k.startsWith("downloads:")),
+          ...entries.filter(([k]) => k.startsWith("downloads:")).slice(-500),
+        ]);
+        dirty = JSON.stringify(previous) !== JSON.stringify(s.observed);
+        break;
+      }
+      case "clearRead":
+        s.alerts = s.alerts.filter((a) => !a.read);
         break;
       case "refresh":
         s.rev++;
@@ -199,6 +261,7 @@ module.exports = function personal(dir, catalog) {
             kind,
             title: c.title + suffix,
             day: today,
+            at: Date.now(),
           },
           ...state.alerts,
         ].slice(0, 100);
@@ -275,7 +338,9 @@ module.exports = function personal(dir, catalog) {
       void run();
     }
     if (p.background) return;
-    const fresh = s.alerts.filter((a) => !a.delivered).map((a) => a.key);
+    const fresh = s.alerts
+      .filter((a) => !a.read && !a.delivered)
+      .map((a) => a.key);
     if (fresh.length) {
       for (const a of s.alerts) a.delivered = true;
       write(s);
@@ -290,7 +355,12 @@ module.exports = function personal(dir, catalog) {
       enabled: s.enabled,
       available: s.available,
       migrated: s.migrated,
-      alerts: s.alerts,
+      downloads: s.downloads !== false,
+      system: s.system !== false,
+      inbox: s.alerts,
+      alerts: s.alerts.filter(
+        (a) => !a.read && ["enabled", "available"].includes(a.kind),
+      ),
       fresh,
       events: (cache?.rows || [])
         .filter((e) => cards.has(e.id))
