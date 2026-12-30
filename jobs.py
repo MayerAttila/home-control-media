@@ -115,8 +115,8 @@ class Jobs:
                 self.db.execute("DELETE FROM jobs WHERE hash=? AND stage='pending'", (digest,))
             self.db.execute("INSERT INTO jobs(hash,release,spec,name,target,stage,requested) VALUES(?,?,?,?,?,?,?)",
                             (digest, key, json.dumps(spec), name, target, "pending", int(time.time())))
-        self.submit(current, digest, path, raw)
-        return self.confirm(digest)
+        record = self.submit(current, digest, path, raw)
+        return self.confirm(digest, record)
 
     def prepare_transfer(self, digest, path, actual):
         current = self.find(digest)
@@ -128,13 +128,28 @@ class Jobs:
         self.check(actual)
         return current
 
+    def wait_for_transfer(self, digest, path):
+        # qBittorrent can accept an add before publishing its torrent record.
+        # Retry only the read, never the submission.
+        for delay in (0, 0.15, 0.35, 0.75, 1.25, 2.5):
+            if delay:
+                time.sleep(delay)
+            try:
+                record = self.find(digest)
+            except Failure:
+                break
+            if record and record.get("save_path", "").rstrip("/") == path:
+                return record
+        raise Failure("Nincs visszaigazolás. Ellenőrizd a Letöltések oldalt, mielőtt újra próbálod.")
+
     def submit(self, current, digest, path, raw):
         if not current:
             try:
                 self.s.q("torrents/add", dict(savepath=path, autoTMM="false"), raw)
             except Failure:
-                if not self.find(digest):
-                    raise
+                # A lost response does not imply that qBittorrent rejected it.
+                return self.wait_for_transfer(digest, path)
+        return current or self.wait_for_transfer(digest, path)
 
     def upload(self, target, raw):
         if target not in ("movies", "series"):
@@ -144,14 +159,18 @@ class Jobs:
         path = "/data/" + target
         current = self.prepare_transfer(digest, path, actual)
         self.submit(current, digest, path, raw)
-        record = self.find(digest)
-        if not record or record.get("save_path", "").rstrip("/") != path:
-            raise Failure("Az átvétel még nem igazolt. Ellenőrizd a letöltéseket.")
         return {"accepted": True, "id": digest}
 
     def transfers(self):
         fields = ("hash", "name", "state", "progress", "size", "dlspeed", "upspeed", "save_path")
-        return {"items": [{key: row[key] for key in fields} for row in self.s.q("torrents/info")]}
+        items = [{key: row[key] for key in fields} for row in self.s.q("torrents/info")]
+        pending = self.db.execute("SELECT hash, target FROM jobs WHERE stage='pending'").fetchall()
+        if pending:
+            paths = {r["hash"].lower(): r["save_path"].rstrip("/") for r in items}
+            with self.db:
+                self.db.executemany("UPDATE jobs SET stage='accepted' WHERE hash=? AND stage='pending'",
+                                    [(h,) for h, target in pending if paths.get(h) == "/data/" + target])
+        return {"items": items}
 
     def transfer_control(self, body):
         action, digest = body["action"], body["id"]
@@ -168,10 +187,12 @@ class Jobs:
     def find(self, digest):
         return next((r for r in self.s.q("torrents/info?hashes="+digest) if r["hash"].lower()==digest), None)
 
-    def confirm(self, digest):
-        record = self.find(digest)
-        if not record:
-            raise Failure("Az átvétel még nem igazolt. Ellenőrizd a Letöltések oldalt.")
+    def confirm(self, digest, record=None):
+        if record is None:
+            target = self.db.execute("SELECT target FROM jobs WHERE hash=?", (digest,)).fetchone()
+            if not target:
+                raise Failure("Ismeretlen letöltés.")
+            record = self.wait_for_transfer(digest, "/data/" + target[0])
         with self.db:
             self.db.execute("UPDATE jobs SET stage='accepted' WHERE hash=? AND stage='pending'", (digest,))
         self.live[digest] = record

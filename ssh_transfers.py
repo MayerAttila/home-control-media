@@ -25,8 +25,10 @@ def main():
             os.environ[key] = value
     password = (Path.home() / ".config/home-control/qb-password").read_text().strip()
     from ssh_releases import LocalSearch, releases
-    jobs = Jobs(":memory:", LocalSearch("admin", password))
+    os.umask(0o077)
     route = sys.stdin.buffer.readline(64).decode().strip()
+    db = Path(__file__).with_name("selections.sqlite3")
+    jobs = Jobs(db if route == "media/transfers" else ":memory:", LocalSearch("admin", password))
     payload = sys.stdin.buffer.read(10485761)
     if len(payload) > 10485760:
         raise ValueError()

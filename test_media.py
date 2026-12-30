@@ -124,7 +124,32 @@ class Tests(unittest.TestCase):
         self.assertEqual((j["stage"],j["state"]),("ready","uploading"))
         self.assertEqual(self.fake.adds,1)
 
-    def test_retry_after_unconfirmed_add(self):
+    @patch("jobs.time.sleep")
+    def test_late_publication(self, sleep):
+        def delayed(route, *args):
+            if route.startswith("torrents/info") and self.fake.adds and sleep.call_count < 2:
+                return []
+            return Fake.q(self.fake, route, *args)
+        with patch.object(self.fake, "q", side_effect=delayed):
+            self.assertTrue(self.jobs.add(self.body)["accepted"])
+        self.assertEqual(self.fake.adds, 1)
+        self.assertEqual(sleep.call_count, 2)
+
+    @patch("jobs.time.sleep")
+    def test_late_list_confirmation_checks_target(self, sleep):
+        with patch.object(self.jobs, "find", return_value=None):
+            with self.assertRaisesRegex(Failure, "Nincs visszaigazolás"):
+                self.jobs.add(self.body)
+        self.fake.rows[0]["save_path"] = "/data/series"
+        self.jobs.transfers()
+        self.assertEqual(self.jobs.listing()["jobs"][0]["stage"], "pending")
+        self.fake.rows[0]["save_path"] = "/data/movies/"
+        self.jobs.transfers()
+        self.assertEqual(self.jobs.listing()["jobs"][0]["stage"], "accepted")
+        self.assertEqual(self.fake.adds, 1)
+
+    @patch("jobs.time.sleep")
+    def test_retry_after_unconfirmed_add(self, sleep):
         with patch.object(self.fake, "q", wraps=self.fake.q) as mock:
             mock.side_effect = lambda route,*args: None if route=="torrents/add" else Fake.q(self.fake,route,*args)
             with self.assertRaises(Failure):
