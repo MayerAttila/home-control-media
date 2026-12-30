@@ -426,6 +426,13 @@ function create({
       return new Response(r.body, { status: r.status, headers });
     }
     async function request(action, p) {
+      if (action === "importAccess") {
+        const user = await (await api("/Users/Me")).json();
+        return {
+          allowed: user.Policy?.IsAdministrator === true,
+          owner: session.id,
+        };
+      }
       if (action === "storage")
         return require("./storage.cjs")(api, session.id);
       if (action === "webosOnline") return { online: await webosOnline(p.ip) };
