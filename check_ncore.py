@@ -6,6 +6,7 @@ from adapters import Failure, Services, call, opener
 class SearchOnly(Services):
     def __init__(self, key):
         self.pro_key = key
+        self.ncore_categories = {}  # The connectivity probe only counts results.
 
     def api(self, route):
         return call(opener(), self.pro + "/api/v1/" + route, "Prowlarr",

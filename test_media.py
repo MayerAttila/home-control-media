@@ -73,6 +73,21 @@ class Tests(unittest.TestCase):
             with self.assertRaises(Failure):
                 torrent_info(bad)
 
+    def test_ncore_categories(self):
+        from adapters import category_labels
+        from jobs import release_metadata
+        source = dict(definitionName="ncore", capabilities=dict(categories=[
+            dict(id=1, name="Film/HD/Eng"), dict(id=2, name="Sorozat/SD/Hun"),
+            dict(id=3, name="Movies/HD"), dict(id=4, name="E-book/Hun")]))
+        labels = category_labels(source)
+        def meta(*ids):
+            return release_metadata(dict(categories=[dict(id=i) for i in ids]), labels)
+        self.assertEqual(meta(3, 1), {"categoryLanguage":"eng"})
+        self.assertEqual(meta(2), {"categoryLanguage":"hun"})
+        self.assertEqual(meta(1, 2), {})
+        self.assertEqual(meta(3, 4), {})
+        self.assertFalse(category_labels(dict(source, definitionName="other")))
+
     def test_episode_not_pack(self):
         s = dict(id="tv:42",season=1)
         self.assertEqual(kind(s,"Show.S01.1080p"),"évadcsomag")

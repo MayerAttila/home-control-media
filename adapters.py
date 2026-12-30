@@ -172,6 +172,13 @@ class QBittorrent:
             raise
 
 
+def category_labels(indexer):
+    if indexer.get("definitionName") != "ncore":
+        return {}
+    return {c["id"]: c.get("name") or ""
+            for c in indexer.get("capabilities", {}).get("categories", [])}
+
+
 class Services(QBittorrent):
     pro = "http://127.0.0.1:9696"
     jf = "http://127.0.0.1:8096"
@@ -183,6 +190,13 @@ class Services(QBittorrent):
         super().__init__(os.environ["QB_USER"], os.environ["QB_PASSWORD"])
 
     def search(self, spec):
+        if not hasattr(self, "ncore_categories"):
+            try:
+                indexer = call(opener(), self.pro + "/api/v1/indexer/" + str(self.indexer),
+                               "Prowlarr", {"X-Api-Key": self.pro_key})
+                self.ncore_categories = category_labels(indexer)
+            except Failure:
+                pass  # Title-based detection remains available.
         params = dict(query=query(spec), indexerIds=self.indexer, type="search",
                       categories=2000 if spec["id"].startswith("movie:") else 5000)
         rows = call(opener(), self.pro + "/api/v1/search?" + parse.urlencode(params),

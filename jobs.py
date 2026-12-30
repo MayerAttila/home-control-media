@@ -30,6 +30,14 @@ def folder(spec):
     return "movies" if spec["id"].startswith("movie:") else "series"
 
 
+def release_metadata(row, categories):
+    """Use only the language hint from nCore movie/TV categories."""
+    labels = {categories.get(c.get("id"), "") for c in row.get("categories") or []}
+    hints = {label.split("/")[-1].lower() for label in labels
+             if re.fullmatch(r"(Film|Sorozat)/[^/]+/(Hun|Eng)", label, re.I)}
+    return {"categoryLanguage": hints.pop()} if len(hints) == 1 else {}
+
+
 class Jobs:
     def __init__(self, path, services, disk=volume):
         self.db = sqlite3.connect(path)
@@ -72,6 +80,7 @@ class Jobs:
             size = r.get("size")
             self.results[key] = (time.monotonic()+600, spec, name, r["downloadUrl"], digest, size)
             out.append(dict(id=key, name=name, size=size, seeders=r.get("seeders"), kind=category,
+                            **release_metadata(r, getattr(self.s, "ncore_categories", {})),
                             running=(digest in active) if digest and active is not None else None))
         while len(self.results) > 2000:
             self.results.pop(next(iter(self.results)))

@@ -5,7 +5,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from adapters import Failure, QBittorrent, Services, call, opener
+from adapters import Failure, QBittorrent, Services, call, opener, category_labels
 from jobs import Jobs
 
 
@@ -20,8 +20,10 @@ class LocalSearch(QBittorrent):
             self.pro_key = ET.parse(path).findtext("ApiKey")
             rows = call(opener(), self.pro + "/api/v1/indexer", "Prowlarr",
                         {"X-Api-Key": self.pro_key})
-            self.indexer = next(r["id"] for r in rows if r.get("enable") and
-                                r.get("definitionName") == "ncore")
+            indexer = next(r for r in rows if r.get("enable") and
+                           r.get("definitionName") == "ncore")
+            self.indexer = indexer["id"]
+            self.ncore_categories = category_labels(indexer)
         except (OSError, ET.ParseError, StopIteration):
             raise Failure("Nem elérhető az nCore a Prowlarrban.") from None
 
