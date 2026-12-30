@@ -139,32 +139,13 @@ def kind(spec, title):
     return "epizód" if episode else "évadcsomag"
 
 
-class Services:
-    pro = "http://127.0.0.1:9696"
+class QBittorrent:
     qb = "http://127.0.0.1:8080"
-    jf = "http://127.0.0.1:8096"
 
-    def __init__(self):
-        self.indexer = int(os.environ["INDEXER_ID"])
-        self.pro_key = os.environ["PROWLARR_KEY"]
-        self.jf_key = os.environ["JELLYFIN_KEY"]
-        self.login = dict(username=os.environ["QB_USER"], password=os.environ["QB_PASSWORD"])
+    def __init__(self, username, password):
+        self.login = dict(username=username, password=password)
         self.client = opener()
         self.connected = False
-
-    def search(self, spec):
-        params = dict(query=query(spec), indexerIds=self.indexer, type="search",
-                      categories=2000 if spec["id"].startswith("movie:") else 5000)
-        rows = call(opener(), self.pro + "/api/v1/search?" + parse.urlencode(params),
-                    "Prowlarr", {"X-Api-Key": self.pro_key})
-        return [r for r in rows if r.get("indexerId") == self.indexer and
-                r.get("downloadUrl") and r.get("protocol") in ("torrent", 2)]
-
-    def fetch(self, link):
-        url = parse.urlsplit(link)
-        if (url.scheme, url.netloc, url.path) != ("http", "127.0.0.1:9696", f"/{self.indexer}/download"):
-            raise Failure("A Prowlarr helyi letöltési hivatkozása szükséges.")
-        return call(opener(), link, "Prowlarr", raw=True)
 
     def q(self, route, fields=None, torrent=None):
         headers = {"Origin": self.qb, "Referer": self.qb + "/"}
@@ -189,6 +170,31 @@ class Services:
         except Failure:
             self.connected = False
             raise
+
+
+class Services(QBittorrent):
+    pro = "http://127.0.0.1:9696"
+    jf = "http://127.0.0.1:8096"
+
+    def __init__(self):
+        self.indexer = int(os.environ["INDEXER_ID"])
+        self.pro_key = os.environ["PROWLARR_KEY"]
+        self.jf_key = os.environ["JELLYFIN_KEY"]
+        super().__init__(os.environ["QB_USER"], os.environ["QB_PASSWORD"])
+
+    def search(self, spec):
+        params = dict(query=query(spec), indexerIds=self.indexer, type="search",
+                      categories=2000 if spec["id"].startswith("movie:") else 5000)
+        rows = call(opener(), self.pro + "/api/v1/search?" + parse.urlencode(params),
+                    "Prowlarr", {"X-Api-Key": self.pro_key})
+        return [r for r in rows if r.get("indexerId") == self.indexer and
+                r.get("downloadUrl") and r.get("protocol") in ("torrent", 2)]
+
+    def fetch(self, link):
+        url = parse.urlsplit(link)
+        if (url.scheme, url.netloc, url.path) != ("http", "127.0.0.1:9696", f"/{self.indexer}/download"):
+            raise Failure("A Prowlarr helyi letöltési hivatkozása szükséges.")
+        return call(opener(), link, "Prowlarr", raw=True)
 
     def jelly(self, route, params=None, post=False):
         return call(opener(), self.jf + route + "?" + parse.urlencode(params or {}),

@@ -1,0 +1,48 @@
+"""Standalone desktop transport. One validated transfer request per SSH session."""
+import json
+import os
+import sys
+from pathlib import Path
+
+from adapters import Failure, QBittorrent
+from jobs import Jobs
+
+
+def dispatch(jobs, route, payload):
+    if route == "media/transfers" and not payload:
+        return jobs.transfers()
+    if route == "media/transfers/control":
+        return jobs.transfer_control(json.loads(payload))
+    if route in ("media/uploads/series", "media/uploads/movies"):
+        return jobs.upload(route.split("/")[-1], payload)
+    raise ValueError()
+
+
+def main():
+    for line in Path("/etc/home-control-media.env").read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key in ("MEDIA_MOUNT", "MEDIA_UUID"):
+            os.environ[key] = value
+    password = (Path.home() / ".config/home-control/qb-password").read_text().strip()
+    jobs = Jobs(":memory:", QBittorrent("admin", password))
+    route = sys.stdin.buffer.readline(64).decode().strip()
+    payload = sys.stdin.buffer.read(10485761)
+    if len(payload) > 10485760:
+        raise ValueError()
+    try:
+        return dispatch(jobs, route, payload)
+    finally:
+        if jobs.s.connected:
+            try:
+                jobs.s.q("auth/logout", {})
+            except Failure:
+                pass
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main()))
+    except Failure as exc:
+        print(json.dumps({"error": str(exc)}))
+    except (KeyError, ValueError, TypeError):
+        print(json.dumps({"error": "Hibás letöltési kérés."}))
