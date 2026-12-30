@@ -33,6 +33,9 @@ def main():
     if len(payload) > 10485760:
         raise ValueError()
     try:
+        if route in ("media/acquisition/status", "media/acquisition/request"):
+            from acquisition import handle
+            return handle(payload, route.endswith("/request"), jobs.s)
         if route in ("media/releases/search", "media/targets", "media/downloads"):
             return releases(jobs.s, route, payload)
         return dispatch(jobs, route, payload)
