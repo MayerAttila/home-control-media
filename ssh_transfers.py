@@ -28,7 +28,7 @@ def main():
     os.umask(0o077)
     route = sys.stdin.buffer.readline(64).decode().strip()
     db = Path(__file__).with_name("selections.sqlite3")
-    jobs = Jobs(db if route == "media/transfers" else ":memory:", LocalSearch("admin", password))
+    jobs = Jobs(db if route in ("media/transfers", "media/control") else ":memory:", LocalSearch("admin", password))
     payload = sys.stdin.buffer.read(10485761)
     if len(payload) > 10485760:
         raise ValueError()
@@ -38,7 +38,14 @@ def main():
             return handle(payload, route.endswith("/request"), jobs.s)
         if route in ("media/releases/search", "media/targets", "media/downloads"):
             return releases(jobs.s, route, payload)
-        return dispatch(jobs, route, payload)
+        if route == "media/control":
+            from transfer_status import retry
+            return retry(jobs, json.loads(payload))
+        reply = dispatch(jobs, route, payload)
+        if route == "media/transfers":
+            from transfer_status import enrich
+            return enrich(jobs, reply)
+        return reply
     finally:
         if jobs.s.connected:
             try:

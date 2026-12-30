@@ -175,7 +175,8 @@ class Jobs:
 
     def transfers(self):
         fields = ("hash", "name", "state", "progress", "size", "dlspeed", "upspeed", "save_path")
-        items = [{key: row[key] for key in fields} for row in self.s.q("torrents/info")]
+        extra = ("uploaded", "ratio", "seeding_time", "eta", "added_on") if hasattr(self.s, "selection_root") else ()
+        items = [{key: row[key] for key in fields + extra if key in row} for row in self.s.q("torrents/info")]
         pending = self.db.execute("SELECT hash, target FROM jobs WHERE stage='pending'").fetchall()
         if pending:
             paths = {r["hash"].lower(): r["save_path"].rstrip("/") for r in items}
