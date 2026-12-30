@@ -10,6 +10,7 @@ from jobs import Jobs
 
 
 class LocalSearch(QBittorrent):
+    selection_root = "/data/downloads/home-control"
     pro = Services.pro
     search = Services.search
     fetch = Services.fetch

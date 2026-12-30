@@ -97,6 +97,9 @@ class Jobs:
     def retryable(row):
         return row["stage"] == "pending" and time.time() - row["requested"] >= 90
 
+    def selection_path(self, target):
+        return getattr(self.s, "selection_root", "/data") + "/" + target
+
     def add(self, body):
         key, target = body["releaseId"], body["targetId"]
         row = self.db.execute("SELECT * FROM jobs WHERE release=?", (key,)).fetchone()
@@ -114,7 +117,7 @@ class Jobs:
         if expected and expected != digest:
             raise Failure("Eltérő torrentazonosító.")
         self.check(actual)
-        path = "/data/"+target
+        path = self.selection_path(target)
         old = self.db.execute("SELECT * FROM jobs WHERE hash=?", (digest,)).fetchone()
         if old and not self.retryable(old):
             return self.confirm(digest)
@@ -178,7 +181,7 @@ class Jobs:
             paths = {r["hash"].lower(): r["save_path"].rstrip("/") for r in items}
             with self.db:
                 self.db.executemany("UPDATE jobs SET stage='accepted' WHERE hash=? AND stage='pending'",
-                                    [(h,) for h, target in pending if paths.get(h) == "/data/" + target])
+                                    [(h,) for h, target in pending if paths.get(h) == self.selection_path(target)])
         return {"items": items}
 
     def transfer_control(self, body):
@@ -201,7 +204,7 @@ class Jobs:
             target = self.db.execute("SELECT target FROM jobs WHERE hash=?", (digest,)).fetchone()
             if not target:
                 raise Failure("Ismeretlen letöltés.")
-            record = self.wait_for_transfer(digest, "/data/" + target[0])
+            record = self.wait_for_transfer(digest, self.selection_path(target[0]))
         with self.db:
             self.db.execute("UPDATE jobs SET stage='accepted' WHERE hash=? AND stage='pending'", (digest,))
         self.live[digest] = record
