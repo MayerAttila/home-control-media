@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from adapters import Failure, QBittorrent
+from adapters import Failure
 from jobs import Jobs
 
 
@@ -24,17 +24,20 @@ def main():
         if key in ("MEDIA_MOUNT", "MEDIA_UUID"):
             os.environ[key] = value
     password = (Path.home() / ".config/home-control/qb-password").read_text().strip()
-    jobs = Jobs(":memory:", QBittorrent("admin", password))
+    from ssh_releases import LocalSearch, releases
+    jobs = Jobs(":memory:", LocalSearch("admin", password))
     route = sys.stdin.buffer.readline(64).decode().strip()
     payload = sys.stdin.buffer.read(10485761)
     if len(payload) > 10485760:
         raise ValueError()
     try:
+        if route in ("media/releases/search", "media/targets", "media/downloads"):
+            return releases(jobs.s, route, payload)
         return dispatch(jobs, route, payload)
     finally:
         if jobs.s.connected:
             try:
-                jobs.s.q("auth/logout", {})
+                jobs.s.q("auth/logout", {"logout": "1"})
             except Failure:
                 pass
 
