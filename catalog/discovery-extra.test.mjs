@@ -27,11 +27,15 @@ test("TV filters scope the region and subscription", async () => {
 test("Details, episodes and invalid season requests", async () => {
   const d = await tmdb({ detail: "tv:7" }, "mock", async () =>
     Response.json({
+      name: "Tulsa királya",
+      original_name: "Tulsa King",
       genres: [{ name: "Drama" }],
       seasons: [{ season_number: 1 }],
       similar: { results: [{ name: "Series", id: 2 }] },
     }),
   );
+  assert.equal(d.info.title, "Tulsa királya");
+  assert.equal(d.info.originalTitle, "Tulsa King");
   assert.equal(d.info.similar[0].id, "tv:2");
   const r = await tmdb({ detail: "tv:7", season: 0 }, "mock", async (url) => {
     assert.equal(new URL(url).pathname, "/3/tv/7/season/0");

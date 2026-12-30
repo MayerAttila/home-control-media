@@ -189,6 +189,7 @@ async function tmdb(
     return {
       info: {
         title: data.title || data.name,
+        originalTitle: data.original_title || data.original_name,
         summary: data.overview,
         landscape: data.backdrop_path,
         poster: data.poster_path,
