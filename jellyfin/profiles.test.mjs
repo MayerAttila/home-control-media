@@ -100,3 +100,31 @@ test("Desktop and webOS use the configured server instead of the laptop", async 
   }
   assert.deepEqual(await jf.request("login"), { code: "ok" });
 });
+
+test("Signed-in webOS is connected even without playback control", async () => {
+  const tv = {
+    Client: "Jellyfin for WebOS",
+    IsActive: true,
+    SupportsRemoteControl: false,
+    UserId: "u1",
+    RemoteEndPoint: "::ffff:10.0.0.7:53211",
+  };
+  const jf = create({
+    initial,
+    fetcher: async (url) => {
+      assert.equal(
+        new URL(url).searchParams.has("controllableByUserId"),
+        false,
+      );
+      return Response.json([tv]);
+    },
+  });
+  const status = (ip = "10.0.0.7") => jf.request("webosOnline", { ip });
+  assert.deepEqual(await status(), { online: true });
+  assert.deepEqual(await status("10.0.0.70"), { online: false });
+  tv.IsActive = false;
+  assert.deepEqual(await status(), { online: false });
+  tv.IsActive = true;
+  tv.UserId = "";
+  assert.deepEqual(await status(), { online: false });
+});

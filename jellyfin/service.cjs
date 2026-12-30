@@ -426,6 +426,8 @@ function create({
       return new Response(r.body, { status: r.status, headers });
     }
     async function request(action, p) {
+      if (action === "storage")
+        return require("./storage.cjs")(api, session.id);
       if (action === "webosOnline") return { online: await webosOnline(p.ip) };
       if (action === "libraryUpload" && uploads)
         return uploads(
@@ -539,14 +541,13 @@ function create({
     }
     async function webosOnline(ip) {
       if (!session) return null;
-      const sessions = await (
-        await api("/Sessions", { controllableByUserId: session.id })
-      ).json();
+      // A signed-in TV can browse even when it cannot receive playback commands.
+      const sessions = await (await api("/Sessions")).json();
       return sessions.some(
         (s) =>
           s.Client === "Jellyfin for WebOS" &&
-          s.IsActive !== false &&
-          s.SupportsRemoteControl &&
+          s.IsActive === true &&
+          !!s.UserId &&
           s.RemoteEndPoint?.replace(/^::ffff:/, "").split(":")[0] === ip,
       );
     }
