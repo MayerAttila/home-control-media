@@ -63,11 +63,17 @@ function create({
       ).json();
       if (!result.Secret || !result.Code)
         throw Error("A Gyorskapcsolat nem érhető el.");
-      pending = { secret: result.Secret, device, until: Date.now() + 180000 };
+      pending = {
+        expected: p.expected,
+        secret: result.Secret,
+        device,
+        until: Date.now() + 180000,
+      };
       return { code: result.Code };
     }
     if (!pending || pending.until < Date.now()) return {};
-    const { secret, device } = pending;
+    const { secret, device, expected } = pending;
+    if (expected !== p.expected) throw Error("Megváltozott a profil.");
     const { api } = context({ device });
     const result = await (
       await api("/QuickConnect/Connect", { secret })
@@ -81,8 +87,15 @@ function create({
     if (!r.AccessToken || !r.User?.Id || !r.User.Name)
       throw Error("Sikertelen kapcsolódás.");
     pending = null;
-    if (process.env.HC_IMPORT_OWNER && r.User.Id !== process.env.HC_IMPORT_OWNER)
-      throw Error("Csak a párosított adminprofil engedélyezett.");
+    if (
+      process.env.HC_IMPORT_OWNER &&
+      r.User.Id !== (expected || process.env.HC_IMPORT_OWNER)
+    ) {
+      await context({ device, token: r.AccessToken })
+        .api("/Sessions/Logout", {}, "POST")
+        .catch(() => {});
+      throw Error("A hozzárendelt Jellyfin-profilt válaszd.");
+    }
     const next = {
       id: r.User.Id,
       name: r.User.Name,
@@ -428,10 +441,87 @@ function create({
       return new Response(r.body, { status: r.status, headers });
     }
     async function request(action, p) {
+      if (action === "webSession") {
+        const device = "hc-web-" + randomUUID();
+        const guest = context({ device });
+        const start = await (
+          await guest.api("/QuickConnect/Initiate", {}, "POST")
+        ).json();
+        if (!start.Code || !start.Secret)
+          throw Error("Gyorskapcsolat szükséges.");
+        await api("/QuickConnect/Authorize", { code: start.Code }, "POST");
+        const result = await (
+          await guest.api("/Users/AuthenticateWithQuickConnect", {}, "POST", {
+            Secret: start.Secret,
+          })
+        ).json();
+        if (
+          result.User?.Id !== session.id ||
+          !result.AccessToken ||
+          !result.ServerId
+        )
+          throw Error("A profil nem egyezik.");
+        return {
+          device,
+          server: result.ServerId,
+          profile: session.id,
+          access: result.AccessToken,
+        };
+      }
+      if (
+        ["profiles", "createProfile"].includes(action) &&
+        session.id === process.env.HC_IMPORT_OWNER
+      ) {
+        if (action === "profiles") {
+          const users = await (await api("/Users")).json();
+          return {
+            profiles: users
+              .filter((u) => !u.Policy?.IsDisabled)
+              .map((u) => ({
+                name: u.Name,
+                id: u.Id,
+                admin: !!u.Policy?.IsAdministrator,
+              })),
+          };
+        }
+        if (
+          typeof p.name !== "string" ||
+          !p.name.trim() ||
+          typeof p.password !== "string" ||
+          p.password.length < 8
+        )
+          throw Error(
+            "Adj meg nevet és külön, legalább 8 karakteres Jellyfin-jelszót.",
+          );
+        const u = await (
+          await api("/Users/New", {}, "POST", {
+            Name: p.name.trim(),
+            Password: p.password,
+          })
+        ).json();
+        try {
+          const user = await (await api("/Users/" + u.Id)).json();
+          if (!user.Policy || user.Policy.IsAdministrator) throw Error();
+          if (user.Policy.IsHidden !== !p.visible)
+            await api("/Users/" + u.Id + "/Policy", {}, "POST", {
+              ...user.Policy,
+              IsHidden: !p.visible,
+            });
+        } catch {
+          return {
+            id: u.Id,
+            name: u.Name,
+            error:
+              "A profil létrejött, a láthatóságot ellenőrizd a Jellyfinben.",
+          };
+        }
+        return { id: u.Id, name: u.Name };
+      }
       if (action === "importAccess") {
         const user = await (await api("/Users/Me")).json();
         return {
-          allowed: user.Id === session.id && user.Policy?.IsAdministrator === true,
+          allowed:
+            user.Id === session.id && user.Policy?.IsAdministrator === true,
           owner: session.id,
         };
       }
