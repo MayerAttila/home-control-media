@@ -81,6 +81,8 @@ function create({
     if (!r.AccessToken || !r.User?.Id || !r.User.Name)
       throw Error("Sikertelen kapcsolódás.");
     pending = null;
+    if (process.env.HC_IMPORT_OWNER && r.User.Id !== process.env.HC_IMPORT_OWNER)
+      throw Error("Csak a párosított adminprofil engedélyezett.");
     const next = {
       id: r.User.Id,
       name: r.User.Name,
@@ -429,7 +431,7 @@ function create({
       if (action === "importAccess") {
         const user = await (await api("/Users/Me")).json();
         return {
-          allowed: user.Policy?.IsAdministrator === true,
+          allowed: user.Id === session.id && user.Policy?.IsAdministrator === true,
           owner: session.id,
         };
       }
