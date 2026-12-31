@@ -214,10 +214,14 @@ class Services(QBittorrent):
         return call(opener(), self.jf + route + "?" + parse.urlencode(params or {}),
                     "Jellyfin", {"X-Emby-Token": self.jf_key}, b"" if post else None, post)
 
-    def playable(self, spec, path):
+    def playable(self, spec, path, selected=None):
         if not path or not path.startswith("/data/"):
             return False
         movie = spec["id"].startswith("movie:")
+        pack = not movie and not spec.get("episode")
+        if pack and not selected:
+            return False
+        missing = set(selected or ())
         rows = self.jelly("/Items", dict(recursive="true", includeItemTypes="Movie" if movie else "Series",
                                        anyProviderIdEquals="Tmdb."+spec["id"].split(":")[1],
                                        fields="ProviderIds,Path"))["Items"]
@@ -235,5 +239,9 @@ class Services(QBittorrent):
                 for ep in eps:
                     if inside(ep) and ep.get("ParentIndexNumber") == spec["season"] and (
                         not spec.get("episode") or ep.get("IndexNumber") == spec["episode"]):
-                        return True
+                        if not pack:
+                            return True
+                        missing.discard(ep["Path"])
+                        if not missing:
+                            return True
         return False

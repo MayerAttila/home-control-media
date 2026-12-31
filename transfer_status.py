@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import urlopen
@@ -99,7 +100,7 @@ def selected(db, row):
 
 
 def history():
-    with sqlite3.connect((BASE / "published.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect((BASE / "published.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
         return set(db.execute("SELECT hash,added FROM published"))
 
 
@@ -159,7 +160,7 @@ def retry(jobs, body):
     files = jobs.s.q("torrents/files?hash=" + digest)
     try:
         publish(plan(root, *job, root / row["save_path"].removeprefix("/data/"), files))
-        with sqlite3.connect(BASE / "published.sqlite3") as db:
+        with closing(sqlite3.connect(BASE / "published.sqlite3")) as db, db:
             db.execute("INSERT OR REPLACE INTO published VALUES (?,?)", (digest, row["added_on"]))
     except FileExistsError:
         raise Failure("A célban másik fájl van. Nem írtam felül.")

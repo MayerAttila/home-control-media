@@ -6,11 +6,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from jobs import volume
+from jobs import VIDEO, volume
 from ssh_releases import LocalSearch
 
 BASE = Path(__file__).resolve().parent
-VIDEO = {".mkv", ".mp4", ".avi", ".m4v", ".ts", ".webm", ".mov", ".mpg", ".m2ts"}
 SUB = {".srt", ".ass", ".ssa", ".vtt", ".idx", ".sub", ".sup"}
 
 
@@ -27,7 +26,7 @@ def plan(root, spec, target, save, files):
     videos, subs, links = [], [], {}
     for item in files:
         name = Path(item["name"])
-        if name.is_absolute() or ".." in name.parts:
+        if name.anchor or ".." in name.parts:
             raise ValueError("invalid torrent path")
         if not item["priority"] or re.search(r"(?i)(^|[ ./_-])sample([ ./_-]|$)", str(name)):
             continue

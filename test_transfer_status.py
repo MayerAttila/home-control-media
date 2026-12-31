@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,7 +63,7 @@ class TransferStatus(unittest.TestCase):
         jobs = Mock()
         jobs.find.return_value = self.row
         jobs.s.q.return_value = self.files
-        with sqlite3.connect(self.root/"published.sqlite3") as db:
+        with closing(sqlite3.connect(self.root/"published.sqlite3")) as db, db:
             db.execute("CREATE TABLE published(hash TEXT PRIMARY KEY, added INTEGER)")
         with patch.object(status,"volume",return_value=1), patch.object(status,"selected",return_value=self.job), \
                 patch.object(status,"BASE",self.root), patch.dict(status.os.environ, MEDIA_MOUNT=str(self.root.parent)):

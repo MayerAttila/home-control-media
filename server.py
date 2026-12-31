@@ -4,7 +4,8 @@ import re
 import sys
 import os
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from adapters import Failure, Services
 from jobs import Jobs
 
@@ -38,14 +39,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("Authorization", "").encode(), self.server.auth):
             return self.reply(401, {"error":"A Home Control hitelesítése sikertelen."})
         jobs = self.server.jobs
+        run = self.server.run
         try:
             if self.command == "GET":
                 if self.path == "/media/transfers":
-                    return self.reply(200, jobs.transfers())
+                    return self.reply(200, run(jobs.transfers))
                 if self.path == "/media/targets":
                     return self.reply(200, {"targets":jobs.targets()})
                 if self.path == "/media/downloads":
-                    return self.reply(200, jobs.listing())
+                    return self.reply(200, run(jobs.listing))
             elif self.headers.get_content_type() == "application/octet-stream":
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 10485760 or self.path not in ("/media/uploads/movies", "/media/uploads/series"):
@@ -53,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
                 raw = self.rfile.read(length)
                 if len(raw) != length:
                     raise ValueError()
-                return self.reply(200, jobs.upload(self.path.split("/")[-1], raw))
+                return self.reply(200, run(jobs.upload, self.path.split("/")[-1], raw))
             elif self.headers.get_content_type() == "application/json":
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 4096:
@@ -62,13 +64,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(body,dict):
                     raise ValueError()
                 if self.path == "/media/releases/search":
-                    return self.reply(200, jobs.search(body))
+                    return self.reply(200, self.server.search(body))
                 if self.path == "/media/downloads":
-                    return self.reply(200, jobs.add(body))
+                    return self.reply(200, run(jobs.add, body))
                 if self.path == "/media/transfers/control":
-                    return self.reply(200, jobs.transfer_control(body))
+                    return self.reply(200, run(jobs.transfer_control, body))
                 if self.path == "/media/control":
-                    return self.reply(200, jobs.control(body))
+                    return self.reply(200, run(jobs.control, body))
             self.reply(404, {"error":"Ismeretlen művelet."})
         except Failure as e:
             self.reply(409, {"error":str(e)})
@@ -80,7 +82,40 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = dispatch
 
 
-class Server(HTTPServer):
+class Server(ThreadingHTTPServer):
+    # All SQLite and mutable job state stays on one worker. Disk probes need neither.
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.searcher = ThreadPoolExecutor(max_workers=1)
+        self.catalog = None
+
+    def configure(self, path, factory=Services, **kwargs):
+        self.jobs = self.run(Jobs, path, factory(), **kwargs)
+        self.catalog = self.searcher.submit(Jobs, ":memory:", factory(), **kwargs).result()
+
+    def run(self, fn, *args, **kwargs):
+        return self.worker.submit(fn, *args, **kwargs).result()
+
+    def search(self, body):
+        def lookup():
+            result = self.catalog.search(body)
+            return result, {r["id"]: self.catalog.results[r["id"]] for r in result["releases"]}
+
+        result, offers = self.searcher.submit(lookup).result()
+        self.run(self.jobs.remember, offers)
+        return result
+
+    def server_close(self):
+        super().server_close()
+        if hasattr(self, "worker"):
+            if self.catalog is not None:
+                self.searcher.submit(self.catalog.db.close).result()
+                self.run(self.jobs.db.close)
+                self.catalog = None
+            self.searcher.shutdown()
+            self.worker.shutdown()
+
     def handle_error(self, *args):
         pass
 
@@ -92,16 +127,18 @@ def main():
         raise SystemExit("Legalább 32 karakteres API-kulcs szükséges.")
     with Server(("127.0.0.1",8787),Handler) as server:
         server.auth = ("Bearer "+token).encode()
-        server.jobs = Jobs("jobs.sqlite3", Services())
+        server.configure("jobs.sqlite3")
         server.timeout = 1
+        update = None
         check = 0
         while True:
-            if time.monotonic() >= check:
-                try:
-                    server.jobs.update()
-                except Exception:
+            if update and update.done():
+                if update.exception():
                     print("Az állapotfrissítés sikertelen, újrapróbálás később.",flush=True)
                 check = time.monotonic()+12
+                update = None
+            if update is None and time.monotonic() >= check:
+                update = server.worker.submit(server.jobs.update)
             server.handle_request()
 
 

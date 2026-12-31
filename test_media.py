@@ -123,6 +123,92 @@ class Tests(unittest.TestCase):
                 self.jobs.add(self.body)
         self.assertEqual(self.fake.adds,0)
 
+    @patch("jobs.time.sleep")
+    def test_removed_selection_requires_explicit_new_request(self, sleep):
+        self.jobs.add(self.body)
+        self.fake.rows[0].update(progress=1, state="uploading", content_path="/data/movies/Example")
+        self.fake.matched = True
+        self.jobs.update()
+        self.fake.rows.clear()
+        self.jobs.update()
+        self.assertEqual(self.fake.adds, 1)
+        self.assertEqual(self.jobs.listing()["jobs"][0]["state"], "removed")
+        self.assertEqual(self.jobs.listing()["jobs"][0]["stage"], "ready")
+        self.fake.matched = False
+        self.jobs.update()
+        self.assertNotEqual(self.jobs.listing()["jobs"][0]["stage"], "ready")
+        new = dict(self.body, releaseId=self.jobs.search(MOVIE)["releases"][0]["id"])
+        with patch.object(self.fake, "q", side_effect=Failure("offline")):
+            with self.assertRaises(Failure):
+                self.jobs.add(new)
+        self.assertEqual(self.fake.adds, 1)
+        self.jobs.add(new)
+        self.jobs.add(new)
+        self.assertEqual(self.fake.adds, 2)
+
+    def test_concurrent_readd_only_submits_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.jobs.add(self.body)
+        self.fake.rows.clear()
+        barrier = threading.Barrier(2)
+        def attempt():
+            jobs = Jobs(self.path, self.fake, lambda: 1024)
+            try:
+                key = jobs.search(MOVIE)["releases"][0]["id"]
+                prepare = jobs.prepare_transfer
+                def simultaneous(*args):
+                    current = prepare(*args)
+                    barrier.wait(timeout=3)
+                    return current
+                jobs.prepare_transfer = simultaneous
+                return jobs.add(dict(releaseId=key, targetId="movies"))["accepted"]
+            except Failure as exc:
+                self.assertIn("megváltozott", str(exc))
+                return False
+            finally:
+                jobs.db.close()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(attempt) for _ in range(2)]
+            self.assertEqual(sum(f.result() for f in attempts), 1)
+        self.assertEqual(self.fake.adds, 2)
+
+    def test_pack_selection_survives_torrent_removal(self):
+        import json
+        self.jobs.add(self.body)
+        spec = dict(id="tv:42", season=1)
+        self.jobs.db.execute("UPDATE jobs SET target='series',spec=?", (json.dumps(spec),))
+        self.fake.rows[0].update(progress=1, state="uploading", save_path="/data/series",
+                                 content_path="/data/series/Example")
+        files = [dict(name="Example/"+name, priority=int(name!="3.mkv"))
+                 for name in ("1.mkv","2.mkv","3.mkv","sample.mkv","1.srt")]
+        def query(route):
+            if route.startswith("torrents/files"):
+                return files
+            return Fake.q(self.fake,route)
+        def playable(spec, path, selected):
+            self.assertEqual(selected, [path+"/1.mkv", path+"/2.mkv"])
+            return True
+        with patch.object(self.fake, "q", side_effect=query), patch.object(self.fake,"playable",side_effect=playable):
+            self.jobs.update()
+            self.fake.rows.clear()
+            self.jobs.update()
+            row = self.jobs.listing()["jobs"][0]
+            self.assertEqual((row["state"], row["stage"]), ("removed", "ready"))
+
+    def test_pack_requires_every_selected_video(self):
+        service = object.__new__(Services)
+        spec = dict(id="tv:42", season=1)
+        path = "/data/series/Example"
+        eps = [dict(Path=path+"/1.mkv", ParentIndexNumber=1, IndexNumber=1)]
+        service.jelly = lambda route, params: {"Items": [
+            dict(Id="show", ProviderIds={"Tmdb":"42"})] if route == "/Items" else eps}
+        self.assertFalse(service.playable(spec, path))
+        files = [path+"/1.mkv", path+"/2.mkv"]
+        self.assertFalse(service.playable(spec, path, files))
+        eps.append(dict(Path=files[1], ParentIndexNumber=1, IndexNumber=2))
+        self.assertTrue(service.playable(spec, path, files))
+        self.assertFalse(service.playable(spec, path, []))
+
     def test_scan_and_seed(self):
         self.jobs.add(self.body)
         self.fake.rows[0].update(progress=1,state="uploading",content_path="/data/incomplete/Example")
@@ -197,6 +283,43 @@ class Tests(unittest.TestCase):
         s.indexer=1
         with self.assertRaises(Failure):
             s.fetch("https://example.invalid/anything")
+
+    def test_targets_while_search_is_blocked(self):
+        started, release = threading.Event(), threading.Event()
+
+        def slow(spec):
+            started.set()
+            release.wait(5)
+            return []
+
+        with Server(("127.0.0.1",0),Handler) as server:
+            server.configure(":memory:", Fake, disk=lambda: 1024)
+            server.auth = b"Bearer test"
+            url = "http://127.0.0.1:%s/media/" % server.server_port
+            headers = {"Authorization":"Bearer test", "Content-Type":"application/json"}
+            def search():
+                req = urllib.request.Request(url+"releases/search", b'{"id":"movie:42","title":"Example","year":"2020"}', headers)
+                with urllib.request.urlopen(req, timeout=6) as r:
+                    r.read()
+            server.catalog.s.search = slow
+            listener = threading.Thread(target=server.serve_forever, daemon=True)
+            listener.start()
+            worker = threading.Thread(target=search)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(2))
+                req = urllib.request.Request(url+"targets", headers=headers)
+                with urllib.request.urlopen(req, timeout=2) as r:
+                    self.assertIn(b"movies", r.read())
+                req = urllib.request.Request(url+"downloads", headers=headers)
+                with urllib.request.urlopen(req, timeout=2) as r:
+                    self.assertIn(b"jobs", r.read())
+                self.assertTrue(worker.is_alive())
+            finally:
+                release.set()
+                worker.join(6)
+                server.shutdown()
+                listener.join()
 
     def test_authenticated_http(self):
         with Server(("127.0.0.1",0),Handler) as server:

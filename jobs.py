@@ -9,6 +9,9 @@ from pathlib import Path
 from adapters import Failure, kind, query, torrent_info
 
 
+VIDEO = {".mkv", ".mp4", ".avi", ".m4v", ".ts", ".webm", ".mov", ".mpg", ".m2ts"}
+
+
 def volume():
     mount = Path(os.environ["MEDIA_MOUNT"])
     uuid = os.environ["MEDIA_UUID"]
@@ -49,6 +52,8 @@ class Jobs:
         self.disk = disk
         self.results = {}
         self.live = {}
+        self.removed = set()
+        self.db.execute("CREATE TABLE IF NOT EXISTS packs (hash TEXT PRIMARY KEY, files TEXT)")
 
     def targets(self):
         space = self.disk()
@@ -57,6 +62,12 @@ class Jobs:
 
     def expire(self):
         self.results = {k:v for k,v in self.results.items() if v[0] > time.monotonic()}
+
+    def remember(self, offers):
+        self.expire()
+        self.results.update(offers)
+        while len(self.results) > 2000:
+            self.results.pop(next(iter(self.results)))
 
     def search(self, body):
         spec = {k: body[k] for k in ("id", "title", "year", "season", "episode") if k in body}
@@ -68,6 +79,7 @@ class Jobs:
         except Failure:
             active = None
         out = []
+        offers = {}
         for r in rows[:100]:
             name = r.get("title", "")
             if not name or re.search(r'(?i)://|passkey=|apikey=|magnet:|[\r\n]', name):
@@ -78,12 +90,11 @@ class Jobs:
             key = secrets.token_urlsafe(24)
             digest = str(r.get("infoHash") or "").lower()
             size = r.get("size")
-            self.results[key] = (time.monotonic()+600, spec, name, r["downloadUrl"], digest, size)
+            offers[key] = (time.monotonic()+600, spec, name, r["downloadUrl"], digest, size)
             out.append(dict(id=key, name=name, size=size, seeders=r.get("seeders"), kind=category,
                             **release_metadata(r, getattr(self.s, "ncore_categories", {})),
                             running=(digest in active) if digest and active is not None else None))
-        while len(self.results) > 2000:
-            self.results.pop(next(iter(self.results)))
+        self.remember(offers)
         return {"releases": out}
 
     def check(self, size):
@@ -103,6 +114,8 @@ class Jobs:
     def add(self, body):
         key, target = body["releaseId"], body["targetId"]
         row = self.db.execute("SELECT * FROM jobs WHERE release=?", (key,)).fetchone()
+        if row and row["target"] != target:
+            raise Failure("Hibás célmappa.")
         if row and not self.retryable(row):
             return self.confirm(row["hash"])
         self.expire()
@@ -119,12 +132,23 @@ class Jobs:
         self.check(actual)
         path = self.selection_path(target)
         old = self.db.execute("SELECT * FROM jobs WHERE hash=?", (digest,)).fetchone()
-        if old and not self.retryable(old):
+        if old and old["target"] != target:
+            raise Failure("Hibás célmappa.")
+        if old and old["stage"] == "pending" and not self.retryable(old):
             return self.confirm(digest)
         current = self.prepare_transfer(digest, path, actual)
+        if current and old:
+            return self.confirm(digest, current)
+        # Compare the snapshot again under the write lock. Never hold it during network I/O.
         with self.db:
+            if not self.db.in_transaction:
+                self.db.execute("BEGIN IMMEDIATE")
+            latest = self.db.execute("SELECT * FROM jobs WHERE hash=?", (digest,)).fetchone()
+            if latest != old:
+                raise Failure("A letöltés állapota megváltozott. Ellenőrizd a Letöltések oldalt.")
             if old:
-                self.db.execute("DELETE FROM jobs WHERE hash=? AND stage='pending'", (digest,))
+                self.db.execute("DELETE FROM jobs WHERE hash=?", (digest,))
+                self.db.execute("DELETE FROM packs WHERE hash=?", (digest,))
             self.db.execute("INSERT INTO jobs(hash,release,spec,name,target,stage,requested) VALUES(?,?,?,?,?,?,?)",
                             (digest, key, json.dumps(spec), name, target, "pending", int(time.time())))
         record = self.submit(current, digest, path, raw)
@@ -208,8 +232,29 @@ class Jobs:
             record = self.wait_for_transfer(digest, self.selection_path(target[0]))
         with self.db:
             self.db.execute("UPDATE jobs SET stage='accepted' WHERE hash=? AND stage='pending'", (digest,))
+        self.removed.discard(digest)
         self.live[digest] = record
         return {"accepted": True, "id": digest}
+
+    def playable(self, row, path, record):
+        spec = json.loads(row["spec"])
+        if folder(spec) != "series" or spec.get("episode"):
+            return self.s.playable(spec, path)
+        digest = row["hash"]
+        if record:
+            save = record["save_path"].rstrip("/")
+            files = self.s.q("torrents/files?hash=" + digest)
+            selected = [save + "/" + f["name"] for f in files
+                        if f.get("priority") and Path(f["name"]).suffix.lower() in VIDEO
+                        and not re.search(r"(?i)(^|[ ./_-])sample([ ./_-]|$)", f["name"])]
+            with self.db:
+                self.db.execute("""INSERT INTO packs VALUES (?,?) ON CONFLICT(hash)
+                    DO UPDATE SET files=excluded.files WHERE packs.files != excluded.files""",
+                    (digest, json.dumps(selected)))
+        else:
+            saved = self.db.execute("SELECT files FROM packs WHERE hash=?", (digest,)).fetchone()
+            selected = json.loads(saved[0]) if saved else []
+        return self.s.playable(spec, path, selected)
 
     def update(self):
         self.expire()
@@ -220,20 +265,31 @@ class Jobs:
             self.live = {r["hash"].lower():r for r in self.s.q("torrents/info")}
         except Failure:
             self.live = {}
+            self.removed.clear()
             raise
+        self.removed = {row["hash"] for row in jobs if row["hash"] not in self.live and row["stage"] != "pending"}
         scan = False
         for row in jobs:
             digest = row["hash"]
             r = self.live.get(digest)
             if not r:
+                if digest in self.removed:
+                    try:
+                        ready = row["path"] and self.playable(row, row["path"], None)
+                        stage = "ready" if ready else "removed"
+                    except Failure:
+                        stage = "failed"
+                    if stage != row["stage"]:
+                        with self.db:
+                            self.db.execute("UPDATE jobs SET stage=? WHERE hash=?", (stage, digest))
                 continue
             stage, refresh = row["stage"], row["refresh"]
             path = r.get("content_path","")
             if r["progress"] < 1 or r["state"] in ("moving","error","missingFiles") or not path.startswith("/data/"+row["target"]+"/"):
                 stage = "accepted"
-            elif stage != "ready" or path != row["path"]:
+            elif stage != "ready" or path != row["path"] or row["target"] == "series":
                 try:
-                    if self.s.playable(json.loads(row["spec"]), path):
+                    if self.playable(row, path, r):
                         stage = "ready"
                     elif not refresh:
                         if not scan:
@@ -241,8 +297,8 @@ class Jobs:
                             scan = True
                         refresh = int(time.time())
                         stage = "scanning"
-                    elif time.time()-refresh > 600:
-                        stage = "unmatched"
+                    else:
+                        stage = "unmatched" if time.time()-refresh > 600 else "scanning"
                 except Failure:
                     stage = "failed"
             with self.db:
@@ -253,6 +309,8 @@ class Jobs:
         for job in self.db.execute("SELECT * FROM jobs ORDER BY requested DESC"):
             r = self.live.get(job["hash"], {})
             row = {k:r.get(k) for k in ("progress","state","dlspeed","upspeed","eta","uploaded","ratio","seeding_time","size")}
+            if job["hash"] in self.removed:
+                row["state"] = "removed"
             row.update(id=job["hash"], name=job["name"], media=json.loads(job["spec"]), target=job["target"], stage=job["stage"])
             rows.append(row)
         return {"jobs": rows}
