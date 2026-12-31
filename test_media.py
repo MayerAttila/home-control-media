@@ -321,6 +321,20 @@ class Tests(unittest.TestCase):
                 server.shutdown()
                 listener.join()
 
+    def test_targets_only(self):
+        with Server(("127.0.0.1",0),Handler) as server:
+            server.jobs = self.jobs
+            server.targets_only = True
+            server.auth = b"Bearer test"
+            url = "http://127.0.0.1:%s/media/downloads" % server.server_port
+            thread = threading.Thread(target=server.handle_request, daemon=True)
+            thread.start()
+            req = urllib.request.Request(url, headers={"Authorization":"Bearer test"})
+            with self.assertRaises(HTTPError) as err:
+                urllib.request.urlopen(req,timeout=3)
+            self.assertEqual(err.exception.code, 403)
+            thread.join(3)
+
     def test_authenticated_http(self):
         with Server(("127.0.0.1",0),Handler) as server:
             server.jobs=self.jobs

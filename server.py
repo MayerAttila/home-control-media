@@ -38,6 +38,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Origin") or not hmac.compare_digest(
                 self.headers.get("Authorization", "").encode(), self.server.auth):
             return self.reply(401, {"error":"A Home Control hitelesítése sikertelen."})
+        if self.server.targets_only and (self.command, self.path) != ("GET", "/media/targets"):
+            return self.reply(403, {"error":"Csak a célmappák kérdezhetők le."})
         jobs = self.server.jobs
         run = self.server.run
         try:
@@ -89,6 +91,7 @@ class Server(ThreadingHTTPServer):
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.searcher = ThreadPoolExecutor(max_workers=1)
         self.catalog = None
+        self.targets_only = False
 
     def configure(self, path, factory=Services, **kwargs):
         self.jobs = self.run(Jobs, path, factory(), **kwargs)
@@ -127,6 +130,14 @@ def main():
         raise SystemExit("Legalább 32 karakteres API-kulcs szükséges.")
     with Server(("127.0.0.1",8787),Handler) as server:
         server.auth = ("Bearer "+token).encode()
+        if os.getenv("HC_ACCESS") == "monitor-targets":
+            server.targets_only = True
+            server.jobs = Jobs(":memory:", None)
+            try:
+                server.serve_forever()
+            finally:
+                server.jobs.db.close()
+            return
         server.configure("jobs.sqlite3")
         server.timeout = 1
         update = None
