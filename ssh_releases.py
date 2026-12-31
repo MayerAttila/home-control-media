@@ -1,4 +1,4 @@
-"""Private, short-lived selection across standalone SSH requests."""
+"""Short-lived offers shared by the paired Media API and publisher."""
 import json
 import os
 import time
@@ -31,12 +31,23 @@ class LocalSearch(QBittorrent):
 
 def releases(service, route, payload):
     if route == "media/targets":
-        return {"targets": Jobs(":memory:", service).targets()}
+        jobs = Jobs(":memory:", service)
+        try:
+            return {"targets": jobs.targets()}
+        finally:
+            jobs.db.close()
     if route not in ("media/releases/search", "media/downloads") or not payload:
         raise ValueError()
     body = json.loads(payload)
     os.umask(0o077)
     jobs = Jobs(Path(__file__).with_name("selections.sqlite3"), service)
+    try:
+        return select(jobs, service, route, body)
+    finally:
+        jobs.db.close()
+
+
+def select(jobs, service, route, body):
     service.configure()
     now = int(time.time())
     with jobs.db:

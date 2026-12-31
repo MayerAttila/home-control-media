@@ -34,15 +34,39 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def paired_request(self):
+        from paired import execute
+        route = self.path.removeprefix("/")
+        if self.command == "GET" and route in ("media/targets", "media/transfers", "media/downloads"):
+            return execute(route, b"")
+        if self.command != "POST":
+            raise ValueError()
+        if route in ("media/uploads/series", "media/uploads/movies"):
+            content, limit = "application/octet-stream", 10485760
+        elif route in ("media/releases/search", "media/downloads", "media/control",
+                       "media/transfers/control", "media/acquisition/status", "media/acquisition/request"):
+            content, limit = "application/json", 4096
+        else:
+            raise ValueError()
+        size = int(self.headers.get("Content-Length", "0"))
+        if self.headers.get_content_type() != content or not 0 < size <= limit:
+            raise ValueError()
+        payload = self.rfile.read(size)
+        if len(payload) != size:
+            raise ValueError()
+        return execute(route, payload)
+
     def dispatch(self):
         if self.headers.get("Origin") or not hmac.compare_digest(
                 self.headers.get("Authorization", "").encode(), self.server.auth):
             return self.reply(401, {"error":"A Home Control hitelesítése sikertelen."})
         if self.server.targets_only and (self.command, self.path) != ("GET", "/media/targets"):
             return self.reply(403, {"error":"Csak a célmappák kérdezhetők le."})
-        jobs = self.server.jobs
-        run = self.server.run
         try:
+            if self.server.paired:
+                return self.reply(200, self.paired_request())
+            jobs = self.server.jobs
+            run = self.server.run
             if self.command == "GET":
                 if self.path == "/media/transfers":
                     return self.reply(200, run(jobs.transfers))
@@ -92,6 +116,7 @@ class Server(ThreadingHTTPServer):
         self.searcher = ThreadPoolExecutor(max_workers=1)
         self.catalog = None
         self.targets_only = False
+        self.paired = False
 
     def configure(self, path, factory=Services, **kwargs):
         self.jobs = self.run(Jobs, path, factory(), **kwargs)
@@ -130,6 +155,13 @@ def main():
         raise SystemExit("Legalább 32 karakteres API-kulcs szükséges.")
     with Server(("127.0.0.1",8787),Handler) as server:
         server.auth = ("Bearer "+token).encode()
+        if os.getenv("HC_ACCESS") == "paired-media":
+            from pathlib import Path
+            if not Path(__file__).with_name("selections.sqlite3").is_file():
+                raise SystemExit("Hiányzik a párosított feladat-adatbázis.")
+            server.paired = True
+            server.serve_forever()
+            return
         if os.getenv("HC_ACCESS") == "monitor-targets":
             server.targets_only = True
             server.jobs = Jobs(":memory:", None)

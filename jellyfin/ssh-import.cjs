@@ -94,6 +94,7 @@ async function run(input, output, check = volume) {
   }
 }
 module.exports = run;
+module.exports.volume = volume;
 if (require.main === module)
   run(process.stdin, process.stdout).catch(() => {
     process.exitCode = 1;
